@@ -6,9 +6,10 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
-  webpack: (config) => {
-    config.resolve.alias.canvas = false;
-    return config;
+  turbopack: {
+    resolveAlias: {
+      canvas: false as any,
+    },
   },
 };
 
