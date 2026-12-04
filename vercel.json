@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "bun run scripts/extract-1.ts && bun run scripts/extract-2.ts && bun run scripts/extract-3.ts && prisma generate && next build --turbopack",
   "installCommand": "bun install"
 }

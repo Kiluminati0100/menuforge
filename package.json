@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 2>&1 | tee dev.log",
-    "build": "bun run scripts/extract-1.ts && bun run scripts/extract-2.ts && bun run scripts/extract-3.ts && prisma generate && next build --turbopack",
+    "build": "bun run scripts/extract-1.ts && bun run scripts/extract-2.ts && bun run scripts/extract-3.ts && prisma generate && next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "postinstall": "prisma generate",
