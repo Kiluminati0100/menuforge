@@ -6,11 +6,7 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
-  turbopack: {
-    resolveAlias: {
-      canvas: false as any,
-    },
-  },
+  turbopack: {},
 };
 
 export default nextConfig;
