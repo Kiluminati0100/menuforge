@@ -72,7 +72,7 @@ export function QrManagerSection({ restaurant }: { restaurant: Restaurant }) {
               <div className="flex flex-col items-center gap-4">
                 <img src={restaurantQr} alt="Restaurant QR" className="w-48 h-48 bg-white p-2 border border-stone-200 rounded-lg" />
                 <div className="flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => downloadPng(restaurantQr, `${restaurant.slug}-qr.png`)>
+                  <Button size="sm" variant="outline" onClick={() => downloadPng(restaurantQr, `${restaurant.slug}-qr.png`)}>
                     <Download className="w-3.5 h-3.5 mr-1" /> PNG
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => downloadSvg("restaurant")}>
