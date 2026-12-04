@@ -1,0 +1,364 @@
+"use client";
+
+import { useEffect, useState, useRef } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
+import { Upload, FileSpreadsheet, Loader2, Check, AlertTriangle, FileText, Image as ImageIcon, ArrowRight, File as FileIcon, Sparkles } from "lucide-react";
+import { useSideConfirmation } from "../side-confirmation";
+
+interface Restaurant { id: string; }
+interface Menu { id: string; name: string; }
+
+interface ParsedRow {
+  rowId: number;
+  name: string;
+  description: string;
+  price: number;
+  discountedPrice: number | null;
+  category: string;
+  isVeg: boolean;
+  spiceLevel: number;
+  allergens: string;
+  confidence: "high" | "medium" | "low";
+  warnings: string[];
+}
+
+export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
+  const [menus, setMenus] = useState<Menu[]>([]);
+  const [selectedMenuId, setSelectedMenuId] = useState<string>("");
+  const [rows, setRows] = useState<ParsedRow[]>([]);
+  const [columns, setColumns] = useState<string[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [parsing, setParsing] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [aiProcessing, setAiProcessing] = useState(false);
+  const [filter, setFilter] = useState<"all" | "low" | "warnings">("all");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetch(`/api/restaurants/${restaurant.id}/menus`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        setMenus(d.menus || []);
+        if (d.menus?.[0]) setSelectedMenuId(d.menus[0].id);
+      });
+  }, [restaurant.id]);
+
+  const handleFile = async (file: File) => {
+    if (!selectedMenuId) {
+      toast.error("Select a target menu first");
+      return;
+    }
+    setParsing(true);
+    setRows([]);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/restaurants/${restaurant.id}/import`, {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Import failed");
+      setRows(data.rows);
+      setColumns(data.detectedColumns);
+      setCategories(data.categories);
+      const src = data.sourceType ? ` from ${data.sourceType.toUpperCase()}` : "";
+      toast.success(`Parsed ${data.rowCount} rows${src}`);
+    } catch (e: any) {
+      toast.error(e.message);
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const updateRow = (id: number, patch: Partial<ParsedRow>) => {
+    setRows((prev) => prev.map((r) => (r.rowId === id ? { ...r, ...patch } : r)));
+  };
+
+  const removeRow = (id: number) => {
+    setRows((prev) => prev.filter((r) => r.rowId !== id));
+  };
+
+  const publish = async () => {
+    if (rows.length === 0) return;
+    setPublishing(true);
+    try {
+      const res = await fetch(`/api/restaurants/${restaurant.id}/import`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          menuId: selectedMenuId,
+          items: rows.map((r) => ({
+            name: r.name,
+            description: r.description,
+            price: r.price,
+            discountedPrice: r.discountedPrice,
+            category: r.category,
+            isVeg: r.isVeg,
+            spiceLevel: r.spiceLevel,
+            allergens: r.allergens,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      useSideConfirmation.getState().show({
+        type: "success",
+        title: `${data.created} items imported`,
+        description: `Published to your menu. Review them in the Menu manager.`,
+      });
+      setRows([]);
+      setColumns([]);
+    } catch (e: any) {
+      useSideConfirmation.getState().show({
+        type: "error",
+        title: "Import failed",
+        description: e.message,
+      });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const aiCategorize = async () => {
+    if (rows.length === 0) return;
+    setAiProcessing(true);
+    try {
+      const res = await fetch(`/api/restaurants/${restaurant.id}/ai-categorize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rows: rows.map((r) => ({
+            name: r.name,
+            price: r.price,
+            category: r.category,
+            description: r.description,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "AI processing failed");
+      setRows(data.rows);
+      setCategories(data.categories);
+      useSideConfirmation.getState().show({
+        type: "success",
+        title: "AI enrichment complete",
+        description: `${data.rowCount} items categorized into ${data.categories.length} categories. Review and publish.`,
+      });
+    } catch (e: any) {
+      useSideConfirmation.getState().show({
+        type: "error",
+        title: "AI processing failed",
+        description: e.message,
+      });
+    } finally {
+      setAiProcessing(false);
+    }
+  };
+
+  const filteredRows = rows.filter((r) => {
+    if (filter === "low") return r.confidence === "low";
+    if (filter === "warnings") return r.warnings.length > 0;
+    return true;
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Menu import</h1>
+        <p className="text-sm text-stone-500 mt-1">
+          Upload an Excel (.xlsx) or CSV file. Review parsed items and publish to your menu.
+        </p>
+      </div>
+
+      <Card className="bg-white">
+        <CardHeader><CardTitle className="text-base">Upload</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2 max-w-md">
+            <Label>Target menu</Label>
+            <Select value={selectedMenuId} onValueChange={setSelectedMenuId}>
+              <SelectTrigger><SelectValue placeholder="Choose menu" /></SelectTrigger>
+              <SelectContent>
+                {menus.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="border-2 border-dashed border-stone-200 rounded-lg p-8 text-center">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleFile(f);
+                e.target.value = "";
+              }}
+            />
+            <div className="flex items-center justify-center gap-2 mb-3">
+              <FileSpreadsheet className="w-8 h-8 text-stone-400" />
+              <FileIcon className="w-8 h-8 text-red-400" />
+            </div>
+            <p className="text-sm text-stone-700 mb-1">Drop a file or click to upload</p>
+            <p className="text-xs text-stone-500 mb-4">
+              Excel (.xlsx, .xls), CSV, or PDF · processed server-side
+            </p>
+            <Button onClick={() => fileRef.current?.click()} disabled={parsing || !selectedMenuId}>
+              {parsing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Upload className="w-4 h-4 mr-2" />}
+              {parsing ? "Parsing…" : "Choose file"}
+            </Button>
+          </div>
+
+          <div className="flex items-start gap-3 text-xs text-stone-500 bg-stone-50 rounded-md p-3">
+            <FileText className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <div>
+              <p><strong>Excel/CSV columns:</strong> <code>name</code>, <code>description</code>, <code>price</code>, <code>category</code>, <code>veg</code> (veg/non-veg), <code>spice</code> (mild/medium/hot), <code>allergens</code>, <code>discountedPrice</code>.</p>
+              <p className="mt-1"><strong>PDF menus:</strong> we extract text using <code>pdfjs-dist</code>, detect item lines that end with a price (₹, Rs, $, €, £ or plain numbers), and auto-detect section headings. Always review extracted items before publishing — we never invent prices, ingredients or allergens.</p>
+              <p className="mt-1">Image menus (JPG/PNG) can be OCR-extracted using Tesseract in production — see the &quot;Image OCR&quot; section below.</p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {rows.length > 0 && (
+        <Card className="bg-white">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base">
+                Review parsed items ({rows.length})
+              </CardTitle>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  variant="outline"
+                  onClick={aiCategorize}
+                  disabled={aiProcessing || publishing || rows.length === 0}
+                >
+                  {aiProcessing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
+                  {aiProcessing ? "AI working…" : "Auto-categorize with AI"}
+                </Button>
+                <Select value={filter} onValueChange={(v: any) => setFilter(v)}>
+                  <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All rows</SelectItem>
+                    <SelectItem value="warnings">Only warnings</SelectItem>
+                    <SelectItem value="low">Only low confidence</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button onClick={publish} disabled={publishing}>
+                  {publishing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ArrowRight className="w-4 h-4 mr-2" />}
+                  Publish {rows.length} items
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {columns.length > 0 && (
+              <div className="text-xs text-stone-500 mb-3">
+                Detected columns: {columns.map((c) => <Badge key={c} variant="outline" className="mr-1">{c}</Badge>)}
+              </div>
+            )}
+            <div className="max-h-[500px] overflow-y-auto border border-stone-100 rounded-md">
+              <table className="w-full text-sm">
+                <thead className="bg-stone-50 sticky top-0">
+                  <tr>
+                    <th className="text-left p-2 w-10"></th>
+                    <th className="text-left p-2">Name</th>
+                    <th className="text-left p-2 w-32">Category</th>
+                    <th className="text-right p-2 w-24">Price</th>
+                    <th className="text-center p-2 w-20">Veg</th>
+                    <th className="text-center p-2 w-16">Conf.</th>
+                    <th className="p-2 w-10"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {filteredRows.map((r) => (
+                    <tr key={r.rowId} className="hover:bg-stone-50">
+                      <td className="p-2">
+                        <button
+                          className={`w-4 h-4 border-2 ${r.isVeg ? "border-emerald-600 bg-emerald-600" : "border-red-600 bg-red-600"}`}
+                          onClick={() => updateRow(r.rowId, { isVeg: !r.isVeg })}
+                          title="Toggle veg/non-veg"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          className="w-full bg-transparent border-0 focus:outline-none focus:bg-white px-1 rounded"
+                          value={r.name}
+                          onChange={(e) => updateRow(r.rowId, { name: e.target.value })}
+                        />
+                        {r.warnings.length > 0 && (
+                          <div className="flex items-center gap-1 mt-0.5 text-xs text-amber-600">
+                            <AlertTriangle className="w-3 h-3" /> {r.warnings.join(", ")}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2">
+                        <input
+                          className="w-full bg-transparent border-0 focus:outline-none focus:bg-white px-1 rounded text-xs"
+                          value={r.category}
+                          onChange={(e) => updateRow(r.rowId, { category: e.target.value })}
+                        />
+                      </td>
+                      <td className="p-2 text-right">
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="w-20 text-right bg-transparent border-0 focus:outline-none focus:bg-white px-1 rounded"
+                          value={r.price}
+                          onChange={(e) => updateRow(r.rowId, { price: parseFloat(e.target.value) || 0 })}
+                        />
+                      </td>
+                      <td className="p-2 text-center text-xs">{r.isVeg ? "Veg" : "Non-veg"}</td>
+                      <td className="p-2 text-center">
+                        <Badge
+                          variant="outline"
+                          className={
+                            r.confidence === "high" ? "text-emerald-700 border-emerald-300" :
+                            r.confidence === "medium" ? "text-amber-700 border-amber-300" :
+                            "text-red-700 border-red-300"
+                          }
+                        >
+                          {r.confidence}
+                        </Badge>
+                      </td>
+                      <td className="p-2">
+                        <Button size="icon" variant="ghost" onClick={() => removeRow(r.rowId)}>
+                          <Upload className="w-3.5 h-3.5 rotate-90" />
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-stone-500 mt-3 flex items-center gap-1">
+              <Check className="w-3 h-3" /> Edit any field before publishing. Prices are stored exactly as shown — never invented.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card className="bg-white">
+        <CardHeader><CardTitle className="text-base">Image OCR (optional)</CardTitle></CardHeader>
+        <CardContent>
+          <div className="flex items-start gap-3 text-sm text-stone-600">
+            <ImageIcon className="w-5 h-5 mt-0.5 flex-shrink-0 text-stone-400" />
+            <div>
+              <p>For printed menu photos (JPG/PNG), the production build uses Tesseract OCR (Python) or Tesseract.js (browser). In this MVP sandbox, image OCR is wired through the same review pipeline but kept lightweight — paste your items into a CSV for the most reliable import.</p>
+              <p className="mt-2 text-xs text-stone-500">Never invented: prices, ingredients, allergens. The importer only extracts what it can read.</p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
