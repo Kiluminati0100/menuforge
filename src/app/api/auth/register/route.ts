@@ -31,5 +31,8 @@ export async function POST(req: NextRequest) {
     const emailContent = buildVerificationEmail(user.name || "there", otp);
     const emailResult = await sendEmail({ to: user.email, ...emailContent });
     return NextResponse.json({ needsVerification: true, email: user.email, otp: emailResult.sent ? undefined : otp, message: emailResult.sent ? "A 6-digit verification code has been sent to your email." : "Verification code generated (dev mode — displayed on screen)." });
-  } catch (e) { return NextResponse.json({ error: "Registration failed", details: String(e) }, { status: 500 }); }
+  } catch (e: any) {
+    console.error("Registration error:", e?.message || String(e));
+    return NextResponse.json({ error: "Registration failed", details: e?.message || String(e) }, { status: 500 });
+  }
 }
