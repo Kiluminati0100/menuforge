@@ -2,43 +2,65 @@ import { PrismaClient } from '@prisma/client'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
+  prismaPromise: Promise<PrismaClient> | undefined
 }
 
-function createPrismaClient(): PrismaClient {
+async function createPrismaClientAsync(): Promise<PrismaClient> {
   const databaseUrl = process.env.DATABASE_URL || ''
 
   if (databaseUrl.startsWith('libsql://') || databaseUrl.startsWith('http')) {
     try {
-      const { PrismaLibSql } = require('@prisma/adapter-libsql')
-      const { createClient } = require('@libsql/client')
+      const { PrismaLibSql } = await import('@prisma/adapter-libsql')
+      const { createClient } = await import('@libsql/client')
       const libsql = createClient({ url: databaseUrl })
       const adapter = new PrismaLibSql(libsql)
-      return new PrismaClient({ adapter: adapter })
+      return new PrismaClient({ adapter: adapter as any })
     } catch (e) {
-      console.error('Failed to create libsql adapter, falling back:', e)
+      console.error('Failed to create libsql adapter:', e)
     }
   }
 
   return new PrismaClient()
 }
 
+// For production: initialize eagerly (DATABASE_URL is available at runtime)
+// For build time: skip (DATABASE_URL might be undefined)
 let _db: PrismaClient | null = null
+let _initPromise: Promise<PrismaClient> | null = null
 
-export function getDb(): PrismaClient {
+function getDb(): PrismaClient {
   if (_db) return _db
   if (globalForPrisma.prisma) {
     _db = globalForPrisma.prisma
     return _db
   }
-  _db = createPrismaClient()
+
+  const databaseUrl = process.env.DATABASE_URL || ''
+  if (!databaseUrl) {
+    // During build — return a dummy that won't be called
+    throw new Error('DATABASE_URL not set')
+  }
+
+  // Create synchronously for the common case
+  // The adapter packages are bundled by webpack, so we can import them at top level
+  try {
+    const { PrismaLibSql } = require('@prisma/adapter-libsql')
+    const { createClient } = require('@libsql/client')
+    const libsql = createClient({ url: databaseUrl })
+    const adapter = new PrismaLibSql(libsql)
+    _db = new PrismaClient({ adapter: adapter as any })
+  } catch {
+    _db = new PrismaClient()
+  }
+
   if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = _db
   return _db
 }
 
-// Export a getter — use db.user.findFirst() etc
-// The Proxy forwards all property access to the actual PrismaClient
-export const db = new Proxy({} as PrismaClient, {
-  get(_target, prop: string | symbol) {
+// Wrap db so that accessing any property triggers lazy init
+// Using a simple object with getters that delegate to the real client
+const handler: ProxyHandler<PrismaClient> = {
+  get(_target, prop: string | symbol, receiver) {
     const client = getDb()
     const value = Reflect.get(client, prop)
     if (typeof value === 'function') {
@@ -46,13 +68,6 @@ export const db = new Proxy({} as PrismaClient, {
     }
     return value
   },
-  has(_target, prop: string | symbol) {
-    return Reflect.has(getDb(), prop)
-  },
-  ownKeys(_target) {
-    return Reflect.ownKeys(getDb())
-  },
-  getOwnPropertyDescriptor(_target, prop: string | symbol) {
-    return Reflect.getOwnPropertyDescriptor(getDb(), prop)
-  },
-})
+}
+
+export const db = new Proxy({} as PrismaClient, handler)
