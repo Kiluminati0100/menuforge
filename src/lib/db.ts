@@ -7,39 +7,52 @@ const globalForPrisma = globalThis as unknown as {
 function createPrismaClient(): PrismaClient {
   const databaseUrl = process.env.DATABASE_URL || ''
 
-  // If it's a Turso/libSQL URL, use the libsql adapter
-  if (databaseUrl.startsWith('libsql://') || databaseUrl.startsWith('http://') || databaseUrl.startsWith('https://')) {
-    // Dynamic import to avoid loading during build when DATABASE_URL is undefined
-    const { PrismaLibSql } = require('@prisma/adapter-libsql')
-    const { createClient } = require('@libsql/client')
-    const libsql = createClient({ url: databaseUrl })
-    const adapter = new PrismaLibSql(libsql)
-    return new PrismaClient({ adapter: adapter, log: ['error'] })
+  if (databaseUrl.startsWith('libsql://') || databaseUrl.startsWith('http')) {
+    try {
+      const { PrismaLibSql } = require('@prisma/adapter-libsql')
+      const { createClient } = require('@libsql/client')
+      const libsql = createClient({ url: databaseUrl })
+      const adapter = new PrismaLibSql(libsql)
+      return new PrismaClient({ adapter: adapter })
+    } catch (e) {
+      console.error('Failed to create libsql adapter, falling back:', e)
+    }
   }
 
-  // Local SQLite — use file: URL
-  return new PrismaClient({ log: ['error'] })
+  return new PrismaClient()
 }
 
-// Lazy initialization — only create the client when db is first accessed
-// This prevents errors during build/static generation when DATABASE_URL might not be set
 let _db: PrismaClient | null = null
 
-function getDb(): PrismaClient {
+export function getDb(): PrismaClient {
   if (_db) return _db
-  _db = globalForPrisma.prisma ?? createPrismaClient()
+  if (globalForPrisma.prisma) {
+    _db = globalForPrisma.prisma
+    return _db
+  }
+  _db = createPrismaClient()
   if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = _db
   return _db
 }
 
-// Use a Proxy to lazily initialize on first property access
+// Export a getter — use db.user.findFirst() etc
+// The Proxy forwards all property access to the actual PrismaClient
 export const db = new Proxy({} as PrismaClient, {
-  get(_target, prop) {
+  get(_target, prop: string | symbol) {
     const client = getDb()
-    const value = (client as any)[prop]
+    const value = Reflect.get(client, prop)
     if (typeof value === 'function') {
       return value.bind(client)
     }
     return value
-  }
+  },
+  has(_target, prop: string | symbol) {
+    return Reflect.has(getDb(), prop)
+  },
+  ownKeys(_target) {
+    return Reflect.ownKeys(getDb())
+  },
+  getOwnPropertyDescriptor(_target, prop: string | symbol) {
+    return Reflect.getOwnPropertyDescriptor(getDb(), prop)
+  },
 })
