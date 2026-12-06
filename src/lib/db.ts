@@ -124,6 +124,18 @@ export const db = {
       const r = await c.execute({ sql, args })
       return r.rows
     },
+    async findUnique({ where }: { where: { id?: string; restaurantId?: string } }) {
+      const c = getClient()
+      if (where.id) {
+        const r = await c.execute({ sql: 'SELECT * FROM Menu WHERE id = ?', args: [where.id] })
+        return r.rows[0] || null
+      }
+      if (where.restaurantId) {
+        const r = await c.execute({ sql: 'SELECT * FROM Menu WHERE restaurantId = ? ORDER BY displayOrder ASC LIMIT 1', args: [where.restaurantId] })
+        return r.rows[0] || null
+      }
+      return null
+    },
     async create({ data }: { data: any }) {
       const c = getClient()
       const id = 'menu_' + Date.now() + Math.random().toString(36).slice(2, 8)

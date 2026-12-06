@@ -6,8 +6,20 @@ import { getOwnedRestaurant } from "@/lib/auth";
 import * as XLSX from "xlsx";
 
 async function extractPdfText(buf: Buffer): Promise<string[]> {
-  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  try { const workerModule = await import("pdfjs-dist/legacy/build/pdf.worker.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = workerModule; } catch { pdfjs.GlobalWorkerOptions.workerSrc = ""; }
+  // pdfjs-dist v4+ ships ESM modules. Use the legacy build for Node compatibility.
+  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs").catch(async () => {
+    // Fallback to the non-legacy path if legacy isn't available
+    return await import("pdfjs-dist/build/pdf.mjs");
+  });
+  try {
+    const workerModule: any = await import("pdfjs-dist/legacy/build/pdf.worker.mjs").catch(async () => {
+      return await import("pdfjs-dist/build/pdf.worker.mjs");
+    });
+    if (workerModule?.default) pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
+    else if (typeof workerModule === "string") pdfjs.GlobalWorkerOptions.workerSrc = workerModule;
+  } catch {
+    pdfjs.GlobalWorkerOptions.workerSrc = "";
+  }
   const data = new Uint8Array(buf);
   const loadingTask = pdfjs.getDocument({ data, disableWorker: true, isEvalSupported: false, useSystemFonts: true });
   const doc = await loadingTask.promise;
@@ -56,6 +68,22 @@ function parsePdfTextToRows(pages: string[]): any[] {
   return rows;
 }
 
+function parseHtmlToRows(html: string): any[] {
+  // Extract text from HTML and apply the same PDF parser (price-line detection works well for menus).
+  const text = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h1|h2|h3|h4|h5|h6|td|th)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&rsquo;|&lsquo;|&#39;/g, "'")
+    .replace(/&ldquo;|&rdquo;|&quot;/g, '"')
+    .replace(/[ \t]+/g, " ");
+  return parsePdfTextToRows([text]);
+}
+
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
@@ -73,20 +101,85 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (fileName.endsWith(".pdf") || file.type === "application/pdf") {
         sourceType = "pdf";
         try { const pages = await extractPdfText(buf); rows = parsePdfTextToRows(pages); detectedColumns = ["name", "price", "category"]; }
-        catch (pdfErr: any) { return NextResponse.json({ error: "PDF parsing failed", details: pdfErr.message }, { status: 500 }); }
-      } else {
-        sourceType = fileName.endsWith(".csv") ? "csv" : "excel";
+        catch (pdfErr: any) {
+          return NextResponse.json({ error: "PDF parsing failed", details: pdfErr.message }, { status: 500 });
+        }
+      } else if (fileName.endsWith(".csv") || file.type === "text/csv") {
+        sourceType = "csv";
+        const text = buf.toString("utf-8");
+        const wb = XLSX.read(text, { type: "string", raw: false });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+        detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      } else if (fileName.endsWith(".xlsx") || fileName.endsWith(".xls") || file.type.includes("spreadsheet") || file.type.includes("excel")) {
+        sourceType = "excel";
         const wb = XLSX.read(buf, { type: "buffer" });
         const sheetName = wb.SheetNames[0];
         const sheet = wb.Sheets[sheetName];
         rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
         detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      } else {
+        // Try as text — could be a CSV without the .csv extension
+        const text = buf.toString("utf-8");
+        if (text.includes(",") && text.includes("\n")) {
+          sourceType = "csv";
+          const wb = XLSX.read(text, { type: "string" });
+          const sheet = wb.Sheets[wb.SheetNames[0]];
+          rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+          detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+        } else {
+          return NextResponse.json({ error: "Unsupported file type. Use .xlsx, .xls, .csv or .pdf" }, { status: 400 });
+        }
       }
     } else {
+      // JSON body — either { rows: [...] } for direct import, or { url: "..." } to fetch & parse.
       const body = await req.json();
-      rows = Array.isArray(body.rows) ? body.rows : [];
-      detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
-      sourceType = "json";
+      if (body.url && typeof body.url === "string") {
+        sourceType = "url";
+        try {
+          const targetUrl: string = body.url;
+          const fetchRes = await fetch(targetUrl, {
+            method: "GET",
+            redirect: "follow",
+            headers: { "User-Agent": "MENUFORGE-Importer/1.0 (+https://menuforge.app)" },
+            cache: "no-store",
+          });
+          if (!fetchRes.ok) {
+            return NextResponse.json({ error: `Failed to fetch URL (${fetchRes.status})` }, { status: 502 });
+          }
+          const fetchContentType = (fetchRes.headers.get("content-type") || "").toLowerCase();
+          const urlLower = targetUrl.toLowerCase();
+          const buf = Buffer.from(await fetchRes.arrayBuffer());
+
+          if (urlLower.endsWith(".pdf") || fetchContentType.includes("pdf")) {
+            sourceType = "url-pdf";
+            try { const pages = await extractPdfText(buf); rows = parsePdfTextToRows(pages); detectedColumns = ["name", "price", "category"]; }
+            catch (e: any) { return NextResponse.json({ error: "URL PDF parse failed", details: e.message }, { status: 500 }); }
+          } else if (urlLower.endsWith(".csv") || fetchContentType.includes("csv")) {
+            sourceType = "url-csv";
+            const wb = XLSX.read(buf.toString("utf-8"), { type: "string" });
+            rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+            detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+          } else if (urlLower.endsWith(".xlsx") || urlLower.endsWith(".xls") || fetchContentType.includes("spreadsheet") || fetchContentType.includes("excel")) {
+            sourceType = "url-xlsx";
+            const wb = XLSX.read(buf, { type: "buffer" });
+            rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+            detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+          } else {
+            // Treat as HTML page — extract menu items from the rendered text.
+            sourceType = "url-html";
+            const html = buf.toString("utf-8");
+            rows = parseHtmlToRows(html);
+            detectedColumns = ["name", "price", "category"];
+          }
+        } catch (e: any) {
+          return NextResponse.json({ error: "URL fetch failed", details: e.message }, { status: 502 });
+        }
+      } else {
+        rows = Array.isArray(body.rows) ? body.rows : [];
+        detectedColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+        sourceType = "json";
+      }
     }
     const normalized = rows.map((row, idx) => {
       const get = (keys: string[]) => { for (const k of Object.keys(row)) { const lower = k.toLowerCase().trim(); if (keys.includes(lower)) return row[k]; } return ""; };

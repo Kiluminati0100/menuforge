@@ -10,7 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Upload, FileSpreadsheet, Loader2, Check, AlertTriangle, FileText, Image as ImageIcon, ArrowRight, File as FileIcon, Sparkles } from "lucide-react";
+import { Upload, FileSpreadsheet, Loader2, Check, AlertTriangle, FileText, Image as ImageIcon, ArrowRight, File as FileIcon, Sparkles, Link as LinkIcon } from "lucide-react";
 import { useSideConfirmation } from "../side-confirmation";
 
 interface Restaurant { id: string; }
@@ -40,6 +40,9 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
   const [publishing, setPublishing] = useState(false);
   const [aiProcessing, setAiProcessing] = useState(false);
   const [filter, setFilter] = useState<"all" | "low" | "warnings">("all");
+  const [menuUrl, setMenuUrl] = useState("");
+  const [urlLoading, setUrlLoading] = useState(false);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -79,6 +82,30 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
     }
   };
 
+  const handleUrl = async () => {
+    if (!selectedMenuId) { toast.error("Select a target menu first"); return; }
+    if (!menuUrl.trim()) { toast.error("Paste a URL first"); return; }
+    setUrlLoading(true);
+    setRows([]);
+    try {
+      const res = await fetch(`/api/restaurants/${restaurant.id}/import`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: menuUrl.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "URL import failed");
+      setRows(data.rows);
+      setColumns(data.detectedColumns);
+      setCategories(data.categories);
+      toast.success(`Fetched ${data.rowCount} items from URL (${data.sourceType})`);
+    } catch (e: any) {
+      toast.error(e.message);
+    } finally {
+      setUrlLoading(false);
+    }
+  };
+
   const updateRow = (id: number, patch: Partial<ParsedRow>) => {
     setRows((prev) => prev.map((r) => (r.rowId === id ? { ...r, ...patch } : r)));
   };
@@ -113,10 +140,16 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
       useSideConfirmation.getState().show({
         type: "success",
         title: `${data.created} items imported`,
-        description: `Published to your menu. Review them in the Menu manager.`,
+        description: `Published to your menu. A QR code for this menu is ready below.`,
       });
       setRows([]);
       setColumns([]);
+      // Fetch the restaurant QR code so the user can immediately download / print it.
+      try {
+        const qrRes = await fetch(`/api/restaurants/${restaurant.id}/qr`, { cache: "no-store" });
+        const qrData = await qrRes.json();
+        if (qrData.qr) setQrUrl(qrData.qr);
+      } catch { /* non-fatal */ }
     } catch (e: any) {
       useSideConfirmation.getState().show({
         type: "error",
@@ -216,6 +249,27 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
               {parsing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Upload className="w-4 h-4 mr-2" />}
               {parsing ? "Parsing…" : "Choose file"}
             </Button>
+          </div>
+
+          <div className="border-t border-stone-100 pt-4">
+            <Label className="text-xs text-stone-600">Or import from a URL</Label>
+            <p className="text-xs text-stone-500 mb-2">Paste a direct link to a published menu page, PDF, CSV or XLSX file. We&apos;ll fetch &amp; extract the items.</p>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                <Input
+                  value={menuUrl}
+                  onChange={(e) => setMenuUrl(e.target.value)}
+                  placeholder="https://example.com/menu.pdf"
+                  className="pl-9"
+                  onKeyDown={(e) => { if (e.key === "Enter") handleUrl(); }}
+                />
+              </div>
+              <Button onClick={handleUrl} disabled={urlLoading || !selectedMenuId}>
+                {urlLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <LinkIcon className="w-4 h-4 mr-2" />}
+                Fetch
+              </Button>
+            </div>
           </div>
 
           <div className="flex items-start gap-3 text-xs text-stone-500 bg-stone-50 rounded-md p-3">
@@ -359,6 +413,37 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
           </div>
         </CardContent>
       </Card>
+
+      {qrUrl && (
+        <Card className="bg-white">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base">Your menu QR code is ready</CardTitle>
+              <Button size="sm" variant="outline" onClick={() => {
+                const a = document.createElement("a");
+                a.href = qrUrl;
+                a.download = "menuforge-qr.png";
+                a.click();
+              }}>
+                <Upload className="w-3.5 h-3.5 mr-1 rotate-180" /> Download PNG
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-col sm:flex-row items-center gap-6">
+              <img src={qrUrl} alt="Menu QR code" className="w-44 h-44 bg-white p-2 border border-stone-200 rounded-lg" />
+              <div className="flex-1 text-sm text-stone-600 space-y-2">
+                <p className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-600" /> Your digital menu is live — print this QR and place it on your tables.</p>
+                <p className="text-xs text-stone-500">Customers scan to open your branded menu instantly, build a basket and place orders through WhatsApp or your web kitchen.</p>
+                <p className="text-xs text-stone-400 mt-2">Source files (PDF / Excel) you uploaded are processed in memory only. They are <strong>not stored</strong> on our servers after parsing — nothing to clean up later.</p>
+                <Button variant="outline" size="sm" className="mt-2" onClick={() => setQrUrl(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
