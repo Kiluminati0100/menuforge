@@ -48,11 +48,14 @@ export async function clearSessionCookie() {
 export async function getCurrentUser() {
   const session = await getSession();
   if (!session) return null;
-  const user = await db.user.findUnique({
-    where: { id: session.userId },
-    select: { id: true, email: true, name: true, emailVerified: true },
-  });
-  return user;
+  const user = await db.user.findUnique({ where: { id: session.userId } });
+  if (!user) return null;
+  return {
+    id: user.id as string,
+    email: user.email as string,
+    name: user.name as string | null,
+    emailVerified: user.emailVerified as string | null,
+  };
 }
 
 export async function getOwnedRestaurant(restaurantId: string) {

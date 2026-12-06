@@ -8,8 +8,24 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const r = await getOwnedRestaurant(id);
-    const menus = await db.menu.findMany({ where: { restaurantId: r.id }, orderBy: { displayOrder: "asc" }, include: { categories: { orderBy: { displayOrder: "asc" }, include: { items: { orderBy: { displayOrder: "asc" } } } } } });
-    return NextResponse.json({ menus });
+    const menus = await db.menu.findMany({ where: { restaurantId: r.id } });
+    const allCategories = await db.category.findMany({ where: { restaurantId: r.id } });
+    const allItems = await db.menuItem.findMany({ where: { restaurantId: r.id } });
+    
+    const menusWithRelations = menus.map((m: any) => ({
+      ...m,
+      categories: allCategories
+        .filter((c: any) => c.menuId === m.id)
+        .sort((a: any, b: any) => a.displayOrder - b.displayOrder)
+        .map((c: any) => ({
+          ...c,
+          items: allItems
+            .filter((it: any) => it.categoryId === c.id)
+            .sort((a: any, b: any) => a.displayOrder - b.displayOrder),
+        })),
+    }));
+    
+    return NextResponse.json({ menus: menusWithRelations });
   } catch (e: any) {
     const status = e.message === "UNAUTHORIZED" ? 401 : e.message === "FORBIDDEN" ? 403 : 500;
     return NextResponse.json({ error: e.message }, { status });
