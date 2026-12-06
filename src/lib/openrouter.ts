@@ -1,17 +1,20 @@
 /**
  * OpenRouter AI helper for MENUFORGE.
  *
- * - Uses ONLY free-tier models on OpenRouter (provider tags ending in ":free")
- * - Cycles through a list of free models, so if one hits daily credit limits
- *   we automatically fall back to the next one
- * - Reads OPENROUTER_API_KEY from the environment
+ * - Free-tier models are tried first (provider tags ending in ":free")
+ * - Cycles through the free list, so if one hits daily credit limits
+ *   we automatically fall back to the next free model.
+ * - GPT-4o / GPT-4o-mini are kept as PAID fallback at the end — only
+ *   used if every free model fails (so daily free credits always win first).
+ * - Reads OPENROUTER_API_KEY from the environment.
  */
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_KEY || ""
 const OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-// Ordered list of free models we try in turn.
-// If a model returns 429 / 403 / credit error we move to the next.
+// Ordered list of models we try in turn.
+// Free-tier models first; if a model returns 429 / 403 / credit error we move to the next.
+// GPT-4o is added at the END as a paid fallback — only used if every free model is exhausted.
 export const FREE_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemini-2.0-flash-exp:free",
@@ -22,6 +25,9 @@ export const FREE_MODELS = [
   "meta-llama/llama-3.1-8b-instruct:free",
   "google/gemma-2-9b-it:free",
   "nousresearch/hermes-3-llama-3.1-405b:free",
+  // Paid fallback (only used if every free model above fails — uses up OpenRouter credits)
+  "openai/gpt-4o",
+  "openai/gpt-4o-mini",
 ]
 
 export function isOpenRouterConfigured(): boolean {
