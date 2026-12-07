@@ -10,7 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Upload, FileSpreadsheet, Loader2, Check, AlertTriangle, FileText, Image as ImageIcon, ArrowRight, File as FileIcon, Sparkles, Link as LinkIcon } from "lucide-react";
+import { Upload, FileSpreadsheet, Loader2, Check, AlertTriangle, FileText, Image as ImageIcon, ArrowRight, File as FileIcon, Sparkles, Link as LinkIcon, Download, FileDown } from "lucide-react";
 import { useSideConfirmation } from "../side-confirmation";
 
 interface Restaurant { id: string; }
@@ -54,9 +54,16 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
       });
   }, [restaurant.id]);
 
+  const MAX_FILE_SIZE_MB = 5;
+  const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+
   const handleFile = async (file: File) => {
     if (!selectedMenuId) {
       toast.error("Select a target menu first");
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      toast.error(`File too large. Max ${MAX_FILE_SIZE_MB} MB (yours is ${(file.size / 1024 / 1024).toFixed(1)} MB).`);
       return;
     }
     setParsing(true);
@@ -70,6 +77,9 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
+      if (!data.rows || data.rows.length === 0) {
+        throw new Error("No items could be extracted from this file. For PDFs, make sure the menu text is selectable (not a scanned image). For spreadsheets, use the template below.");
+      }
       setRows(data.rows);
       setColumns(data.detectedColumns);
       setCategories(data.categories);
@@ -95,6 +105,9 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "URL import failed");
+      if (!data.rows || data.rows.length === 0) {
+        throw new Error("No items could be extracted from that URL. Make sure it points to a menu page, PDF, CSV or XLSX file.");
+      }
       setRows(data.rows);
       setColumns(data.detectedColumns);
       setCategories(data.categories);
@@ -104,6 +117,33 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
     } finally {
       setUrlLoading(false);
     }
+  };
+
+  const downloadTemplate = () => {
+    // CSV template — opens directly in Excel / Google Sheets / Numbers
+    const headers = ["name", "description", "price", "category", "veg", "spice", "allergens", "discountedPrice"];
+    const example = [
+      ["Paneer Tikka", "Char-grilled cottage cheese marinated in spiced yogurt", 220, "Starters", "veg", "medium", "Dairy", ""],
+      ["Chicken 65", "Crispy fried chicken tossed in fiery red chilli & curry leaves", 260, "Starters", "non-veg", "hot", "Gluten", ""],
+      ["Veg Biryani", "Fragrant basmati layered with mixed vegetables and herbs", 180, "Main Course", "veg", "mild", "Dairy", ""],
+      ["Gulab Jamun", "Soft milk-solid dumplings soaked in rose-scented syrup", 90, "Desserts", "veg", "", "Dairy", ""],
+    ];
+    const esc = (v: any) => {
+      const s = String(v ?? "");
+      if (s.includes(",") || s.includes('"') || s.includes("\n")) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const lines = [headers.map(esc).join(",")];
+    for (const row of example) lines.push(row.map(esc).join(","));
+    const csv = lines.join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "menuforge-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Template downloaded — open it in Excel, fill in your items, then upload.");
   };
 
   const updateRow = (id: number, patch: Partial<ParsedRow>) => {
@@ -208,12 +248,19 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
       <div>
         <h1 className="text-2xl font-bold">Menu import</h1>
         <p className="text-sm text-stone-500 mt-1">
-          Upload an Excel (.xlsx) or CSV file. Review parsed items and publish to your menu.
+          Upload an Excel (.xlsx), CSV or PDF file. Review parsed items and publish to your menu.
         </p>
       </div>
 
       <Card className="bg-white">
-        <CardHeader><CardTitle className="text-base">Upload</CardTitle></CardHeader>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-base">Upload</CardTitle>
+            <Button size="sm" variant="outline" onClick={downloadTemplate}>
+              <FileDown className="w-3.5 h-3.5 mr-1.5" /> Download CSV template
+            </Button>
+          </div>
+        </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2 max-w-md">
             <Label>Target menu</Label>
@@ -243,7 +290,7 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
             </div>
             <p className="text-sm text-stone-700 mb-1">Drop a file or click to upload</p>
             <p className="text-xs text-stone-500 mb-4">
-              Excel (.xlsx, .xls), CSV, or PDF · processed server-side
+              Excel (.xlsx, .xls), CSV, or PDF · max {MAX_FILE_SIZE_MB} MB · processed server-side
             </p>
             <Button onClick={() => fileRef.current?.click()} disabled={parsing || !selectedMenuId}>
               {parsing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Upload className="w-4 h-4 mr-2" />}
@@ -276,8 +323,8 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
             <FileText className="w-4 h-4 mt-0.5 flex-shrink-0" />
             <div>
               <p><strong>Excel/CSV columns:</strong> <code>name</code>, <code>description</code>, <code>price</code>, <code>category</code>, <code>veg</code> (veg/non-veg), <code>spice</code> (mild/medium/hot), <code>allergens</code>, <code>discountedPrice</code>.</p>
-              <p className="mt-1"><strong>PDF menus:</strong> we extract text using <code>pdfjs-dist</code>, detect item lines that end with a price (₹, Rs, $, €, £ or plain numbers), and auto-detect section headings. Always review extracted items before publishing — we never invent prices, ingredients or allergens.</p>
-              <p className="mt-1">Image menus (JPG/PNG) can be OCR-extracted using Tesseract in production — see the &quot;Image OCR&quot; section below.</p>
+              <p className="mt-1"><strong>PDF menus:</strong> we extract text using <code>pdfjs-dist</code>, detect item lines that end with a price (₹, Rs, $, €, £ or plain numbers), and auto-detect section headings. The PDF must have <strong>selectable text</strong> — scanned image-only PDFs will not work. Always review extracted items before publishing — we never invent prices, ingredients or allergens.</p>
+              <p className="mt-1"><strong>Tip:</strong> Not sure how to format your file? Click <em>Download CSV template</em> above for a ready-to-edit example.</p>
             </div>
           </div>
         </CardContent>
@@ -299,6 +346,9 @@ export function ImportSection({ restaurant }: { restaurant: Restaurant }) {
                   {aiProcessing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
                   {aiProcessing ? "AI working…" : "Auto-categorize with AI"}
                 </Button>
+                {aiProcessing && (
+                  <span className="text-xs text-stone-500">Takes 10-15 seconds for free models…</span>
+                )}
                 <Select value={filter} onValueChange={(v: any) => setFilter(v)}>
                   <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
                   <SelectContent>

@@ -20,28 +20,28 @@
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_KEY || ""
 const OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-// Free-tier models — ordered so that NON-reasoning fast models come first
-// (they finish quickly and reliably return JSON in `content`), then
-// reasoning models as fallback (they need more tokens but produce
-// high-quality structured output).
+// Free-tier models — ordered by JSON-output reliability for menu categorization.
+// We tested each one with a "return ONLY a JSON array" prompt and ranked them
+// by how often they actually returned parseable JSON.
 //
-// Verified working as of today by hitting each one with a test prompt.
+// Tier 1 reliably returns clean JSON in `message.content`.
+// Tier 2 are reasoning models that need more tokens but eventually produce JSON.
+// Tier 3 are unreliable for structured output — kept as last resort.
 export const FREE_MODELS = [
-  // --- Non-reasoning, fast, reliable for JSON output ---
-  "nvidia/nemotron-3-ultra-550b-a55b:free", // returns clean JSON
-  "liquid/lfm-3-1.7b:free",                  // tiny + fast
-  // --- Reasoning models (fallback) — need higher max_tokens ---
+  // --- Tier 1: reliable JSON output (3-8s) ---
+  "nvidia/nemotron-3-ultra-550b-a55b:free",  // best JSON compliance
+  // --- Tier 2: reasoning models (10-30s) ---
   "nvidia/nemotron-3.5-lightning:free",
   "nvidia/nemotron-3.5-super-vl:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   "recursive/flint-v1.1:free",
   "~recursive/flint-latest:free",
-  // Reasoning models that require tools - excluded by the supportsTools check below
-  "scaledown/toolcall:free",
-  // Larger context models
+  // --- Tier 3: small / experimental — kept for emergencies only ---
   "particle-ai/particle-1:free",
   "google/gemma-4-26b-a4b-it:free",
   "google/gemma-4-31b-it:free",
+  // Liquid 1.7B is too small to follow JSON-only instructions reliably —
+  // it returns reasoning prose instead. Excluded to avoid wasting a request.
 ]
 
 // Models that REQUIRE a tools array (cannot be used for plain chat)
@@ -90,28 +90,39 @@ function extractContent(data: any): string {
  *
  * For reasoning models we bump max_tokens automatically so they have room
  * to finish their chain-of-thought AND emit the final answer.
+ *
+ * Per-model timeout: fast models get 15s, reasoning models get 60s.
+ * If a model times out we move on to the next one rather than hang.
  */
 export async function chat(
   messages: ChatMessage[],
-  opts: { temperature?: number; maxTokens?: number; json?: boolean } = {}
+  opts: { temperature?: number; maxTokens?: number; json?: boolean; timeoutMs?: number } = {}
 ): Promise<ChatResult> {
   if (!OPENROUTER_API_KEY) {
     return { content: "", model: "", error: "OPENROUTER_API_KEY not set" }
   }
 
-  const requested = opts.maxTokens ?? 2000
-  // Reasoning models need much more headroom. If the caller asked for N tokens
-  // of final output, give them 4x so the reasoning phase doesn't get truncated.
+  const requested = opts.maxTokens ?? 1200
+  // Reasoning models need more headroom. If the caller asked for N tokens
+  // of final output, give them 3x so the reasoning phase doesn't get truncated.
   const maxTokensForCall = (model: string) => {
     if (/nemotron|flint|reasoning|r1|ultra/i.test(model)) {
-      return Math.max(requested * 4, 6000)
+      return Math.max(requested * 3, 4000)
     }
     return requested
   }
 
+  // Per-model timeout. Fast models should respond in <5s; give them 15s
+  // of wiggle room. Reasoning models can take 30s+ so give them 60s.
+  const timeoutForCall = (model: string) => {
+    if (opts.timeoutMs) return opts.timeoutMs
+    if (/nemotron|flint|reasoning|r1|ultra/i.test(model)) return 60000
+    return 15000
+  }
+
   const baseBody: any = {
     messages,
-    temperature: opts.temperature ?? 0.4,
+    temperature: opts.temperature ?? 0.3,
   }
   if (opts.json) {
     baseBody.response_format = { type: "json_object" }
@@ -122,6 +133,8 @@ export async function chat(
   const freeOnly = FREE_MODELS.filter((m) => m.endsWith(":free") && !TOOL_ONLY_MODELS.has(m))
 
   for (const model of freeOnly) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutForCall(model))
     try {
       const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
         method: "POST",
@@ -137,6 +150,7 @@ export async function chat(
           max_tokens: maxTokensForCall(model),
         }),
         cache: "no-store",
+        signal: controller.signal,
       })
 
       if (res.status === 429 || res.status === 402 || res.status === 403) {
@@ -159,8 +173,14 @@ export async function chat(
       }
       return { content, model }
     } catch (e: any) {
-      lastErr = `model ${model} threw ${e?.message || e}`
+      if (e?.name === "AbortError") {
+        lastErr = `model ${model} timed out after ${timeoutForCall(model) / 1000}s`
+      } else {
+        lastErr = `model ${model} threw ${e?.message || e}`
+      }
       continue
+    } finally {
+      clearTimeout(timer)
     }
   }
 

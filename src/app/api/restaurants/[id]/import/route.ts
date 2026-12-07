@@ -1,4 +1,5 @@
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -96,6 +97,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const formData = await req.formData();
       const file = formData.get("file") as File;
       if (!file) return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
+      // Server-side size cap (matches the 5 MB client cap)
+      const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        return NextResponse.json({
+          error: `File too large. Max 5 MB (yours is ${(file.size / 1024 / 1024).toFixed(1)} MB).`,
+        }, { status: 413 });
+      }
       const buf = Buffer.from(await file.arrayBuffer());
       const fileName = (file.name || "").toLowerCase();
       if (fileName.endsWith(".pdf") || file.type === "application/pdf") {

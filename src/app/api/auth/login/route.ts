@@ -5,16 +5,24 @@ import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { setSessionCookie } from "@/lib/auth";
 import { generateOtpCode, sendEmail, buildVerificationEmail } from "@/lib/email";
+import { verifyAntiSpam } from "@/lib/anti-spam";
 import { z } from "zod";
 
-const schema = z.object({ email: z.string().email(), password: z.string().min(1) });
+const schema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+  antiSpam: z.any().optional(),
+});
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = schema.safeParse(body);
     if (!parsed.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-    const { email, password } = parsed.data;
+    const { email, password, antiSpam } = parsed.data;
+    if (!verifyAntiSpam(antiSpam)) {
+      return NextResponse.json({ error: "Please complete the “Not a robot” challenge" }, { status: 400 });
+    }
     const user = await db.user.findUnique({ where: { email: email.toLowerCase() } });
     if (!user) return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     const ok = await bcrypt.compare(password, user.passwordHash);
