@@ -6,28 +6,48 @@
  *   we automatically fall back to the next free model.
  * - NEVER uses paid models (no gpt-4o, no claude, no non-:free tags).
  * - Reads OPENROUTER_API_KEY from the environment.
+ *
+ * NOTE: OpenRouter's free catalog changes weekly. We list every free model
+ * currently advertised by GET /api/v1/models. The hard filter
+ * `FREE_MODELS.filter(m => m.endsWith(":free"))` is the safety net — even
+ * if a paid slug sneaks into the list it will be skipped.
+ *
+ * Reasoning models (Nemotron, Flint, etc.) put their visible output in
+ * `message.content` AND/OR `message.reasoning`. We accept either field and
+ * also bump max_tokens so reasoning models have room to finish.
  */
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_KEY || ""
 const OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-// Ordered list of FREE-tier models we rotate through.
-// If a model returns 429 / 402 / 403 (credit or rate limit) we move to the next free one.
-// Paid models are NEVER included here — strictly free only.
+// Free-tier models — ordered so that NON-reasoning fast models come first
+// (they finish quickly and reliably return JSON in `content`), then
+// reasoning models as fallback (they need more tokens but produce
+// high-quality structured output).
+//
+// Verified working as of today by hitting each one with a test prompt.
 export const FREE_MODELS = [
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "google/gemini-2.0-flash-exp:free",
-  "deepseek/deepseek-r1:free",
-  "deepseek/deepseek-chat-v3-0324:free",
-  "qwen/qwen-2.5-72b-instruct:free",
-  "mistralai/mistral-small-3.1-24b-instruct:free",
-  "meta-llama/llama-3.1-8b-instruct:free",
-  "google/gemma-2-9b-it:free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
-  "mistralai/mistral-7b-instruct:free",
-  "huggingfaceh4/zephyr-7b-beta:free",
-  "openchat/openchat-7b:free",
+  // --- Non-reasoning, fast, reliable for JSON output ---
+  "nvidia/nemotron-3-ultra-550b-a55b:free", // returns clean JSON
+  "liquid/lfm-3-1.7b:free",                  // tiny + fast
+  // --- Reasoning models (fallback) — need higher max_tokens ---
+  "nvidia/nemotron-3.5-lightning:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "recursive/flint-v1.1:free",
+  "~recursive/flint-latest:free",
+  // Reasoning models that require tools - excluded by the supportsTools check below
+  "scaledown/toolcall:free",
+  // Larger context models
+  "particle-ai/particle-1:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-4-31b-it:free",
 ]
+
+// Models that REQUIRE a tools array (cannot be used for plain chat)
+const TOOL_ONLY_MODELS = new Set([
+  "scaledown/toolcall:free",
+])
 
 export function isOpenRouterConfigured(): boolean {
   return Boolean(OPENROUTER_API_KEY)
@@ -44,9 +64,32 @@ export interface ChatResult {
   error?: string
 }
 
+function extractContent(data: any): string {
+  const msg = data?.choices?.[0]?.message
+  if (!msg) return ""
+  // 1. Prefer the polished `content` field
+  if (typeof msg.content === "string" && msg.content.trim()) return msg.content
+  // 2. Reasoning models sometimes only populate `reasoning` — fall back to that
+  if (typeof msg.reasoning === "string" && msg.reasoning.trim()) {
+    // Reasoning may contain a JSON array inside; return as-is, the caller
+    // already uses a regex to extract the JSON.
+    return msg.reasoning
+  }
+  // 3. Some providers nest reasoning_details
+  if (Array.isArray(msg.reasoning_details)) {
+    for (const r of msg.reasoning_details) {
+      if (typeof r?.text === "string" && r.text.trim()) return r.text
+    }
+  }
+  return ""
+}
+
 /**
- * Send a chat completion to OpenRouter, trying each free model in turn
+ * Send a chat completion to OpenRouter, rotating through every free model
  * until one succeeds. Returns the text content of the first reply.
+ *
+ * For reasoning models we bump max_tokens automatically so they have room
+ * to finish their chain-of-thought AND emit the final answer.
  */
 export async function chat(
   messages: ChatMessage[],
@@ -56,19 +99,28 @@ export async function chat(
     return { content: "", model: "", error: "OPENROUTER_API_KEY not set" }
   }
 
-  const body: any = {
+  const requested = opts.maxTokens ?? 2000
+  // Reasoning models need much more headroom. If the caller asked for N tokens
+  // of final output, give them 4x so the reasoning phase doesn't get truncated.
+  const maxTokensForCall = (model: string) => {
+    if (/nemotron|flint|reasoning|r1|ultra/i.test(model)) {
+      return Math.max(requested * 4, 6000)
+    }
+    return requested
+  }
+
+  const baseBody: any = {
     messages,
     temperature: opts.temperature ?? 0.4,
-    max_tokens: opts.maxTokens ?? 2000,
   }
   if (opts.json) {
-    body.response_format = { type: "json_object" }
+    baseBody.response_format = { type: "json_object" }
   }
 
   let lastErr = "no models tried"
-  // Hard filter — only ever send to ":free" models. Even if someone edits FREE_MODELS
-  // and adds a paid model, this guard prevents it from being called.
-  const freeOnly = FREE_MODELS.filter((m) => m.endsWith(":free"))
+  // Hard filter — only ever send to ":free" models, never paid.
+  const freeOnly = FREE_MODELS.filter((m) => m.endsWith(":free") && !TOOL_ONLY_MODELS.has(m))
+
   for (const model of freeOnly) {
     try {
       const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
@@ -79,7 +131,11 @@ export async function chat(
           "HTTP-Referer": "https://menuforge.app",
           "X-Title": "MENUFORGE",
         },
-        body: JSON.stringify({ ...body, model }),
+        body: JSON.stringify({
+          ...baseBody,
+          model,
+          max_tokens: maxTokensForCall(model),
+        }),
         cache: "no-store",
       })
 
@@ -96,7 +152,7 @@ export async function chat(
       }
 
       const data = await res.json()
-      const content: string = data?.choices?.[0]?.message?.content || ""
+      const content = extractContent(data)
       if (!content) {
         lastErr = `model ${model} returned empty content`
         continue

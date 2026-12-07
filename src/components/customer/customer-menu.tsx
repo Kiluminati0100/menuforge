@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBasket } from "@/lib/client/basket";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,9 @@ import {
 } from "lucide-react";
 import { useNavigate } from "@/lib/client/router";
 import { toast } from "sonner";
+import {
+  type Branding, fontStack, borderRadiusForShape, ensureFontLoaded,
+} from "@/lib/branding";
 
 interface Props {
   data: any;
@@ -56,8 +59,30 @@ export function CustomerMenu({ data, onCheckout }: Props) {
     0
   );
 
-  const bgStyle = { background: branding.bgColor || "#FFFFFF" };
-  const primaryStyle = { color: branding.primaryColor || "#0F172A" };
+  // Load the chosen Google Font client-side so it actually renders.
+  useEffect(() => {
+    ensureFontLoaded(branding.font);
+  }, [branding.font]);
+
+  const fontFamily = fontStack(branding.font);
+  const radius = borderRadiusForShape(branding.imageShape);
+  const layout = branding.layout || "list";
+
+  // Compute contrast-safe text colors for the chosen background.
+  const isDarkBg = (() => {
+    const hex = (branding.bgColor || "#FFFFFF").replace("#", "");
+    if (hex.length !== 6) return false;
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+  })();
+  const bodyColor = isDarkBg ? "#F5F5F4" : (branding.primaryColor || "#0F172A");
+  const mutedColor = isDarkBg ? "#A8A29E" : "#78716C";
+  const borderColor = isDarkBg ? "#44403C" : "#E7E5E4";
+
+  const bgStyle = { background: branding.bgColor || "#FFFFFF", fontFamily };
+  const primaryStyle = { color: bodyColor };
   const accentBg = { background: branding.primaryColor || "#0F172A" };
 
   const addItemToBasket = (item: any, variantIndex?: number, addonIndexes: number[] = [], instructions?: string) => {
@@ -87,18 +112,22 @@ export function CustomerMenu({ data, onCheckout }: Props) {
   return (
     <div className="min-h-screen flex flex-col" style={bgStyle}>
       {/* top bar */}
-      <div className="sticky top-0 z-30 backdrop-blur bg-white/85 border-b border-stone-200" style={{ background: `${branding.bgColor}F5` }}>
+      <div
+        className="sticky top-0 z-30 backdrop-blur border-b"
+        style={{ background: `${branding.bgColor || "#FFFFFF"}F5`, borderColor, fontFamily }}
+      >
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
           <button onClick={() => navigate("/")} className="p-1.5 -ml-1.5" aria-label="Back">
             <ArrowLeft className="w-4 h-4" style={primaryStyle} />
           </button>
           <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: mutedColor }} />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search dishes…"
-              className="pl-9 h-9 bg-white"
+              className="pl-9 h-9"
+              style={{ background: isDarkBg ? "#1C1917" : "#FFFFFF", color: bodyColor, borderColor, fontFamily }}
             />
           </div>
         </div>
@@ -112,10 +141,12 @@ export function CustomerMenu({ data, onCheckout }: Props) {
                   setActiveCategory(c.categoryId);
                   document.getElementById(`cat-${c.categoryId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
-                className={`px-3 py-1 rounded-full text-xs whitespace-nowrap transition ${
-                  activeCategory === c.categoryId ? "text-white" : "bg-stone-100 text-stone-700"
-                }`}
-                style={activeCategory === c.categoryId ? accentBg : {}}
+                className="px-3 py-1 text-xs whitespace-nowrap transition"
+                style={
+                  activeCategory === c.categoryId
+                    ? { ...accentBg, color: "#FFFFFF", borderRadius: radius }
+                    : { background: isDarkBg ? "#292524" : "#F5F5F4", color: bodyColor, borderRadius: radius, fontFamily }
+                }
               >
                 {c.categoryName}
               </button>
@@ -127,7 +158,7 @@ export function CustomerMenu({ data, onCheckout }: Props) {
       {/* cover */}
       {restaurant.coverUrl && (
         <div className="relative h-40 md:h-56">
-          <img src={restaurant.coverUrl} alt="cover" className="w-full h-full object-cover" />
+          <img src={restaurant.coverUrl} alt="cover" className="w-full h-full object-cover" style={{ borderRadius: 0 }} />
           <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
         </div>
       )}
@@ -136,20 +167,28 @@ export function CustomerMenu({ data, onCheckout }: Props) {
       <header className="max-w-3xl mx-auto w-full px-4 pt-4 pb-2">
         <div className="flex items-start gap-4">
           {restaurant.logoUrl ? (
-            <img src={restaurant.logoUrl} alt="logo" className="w-16 h-16 rounded-lg object-cover border border-stone-200" />
+            <img
+              src={restaurant.logoUrl}
+              alt="logo"
+              className="w-16 h-16 object-cover border"
+              style={{ borderRadius: radius, borderColor }}
+            />
           ) : (
-            <div className="w-16 h-16 rounded-lg grid place-items-center text-white font-bold" style={accentBg}>
+            <div
+              className="w-16 h-16 grid place-items-center text-white font-bold"
+              style={{ ...accentBg, borderRadius: radius, fontFamily }}
+            >
               {restaurant.name?.charAt(0)}
             </div>
           )}
           <div className="flex-1">
-            <h1 className="text-xl font-bold" style={primaryStyle}>{restaurant.name}</h1>
+            <h1 className="text-xl font-bold" style={{ ...primaryStyle, fontFamily }}>{restaurant.name}</h1>
             {restaurant.description && (
-              <p className="text-sm text-stone-600 mt-0.5">{restaurant.description}</p>
+              <p className="text-sm mt-0.5" style={{ color: mutedColor }}>{restaurant.description}</p>
             )}
-            <div className="flex items-center gap-3 mt-1 text-xs text-stone-500">
+            <div className="flex items-center gap-3 mt-1 text-xs" style={{ color: mutedColor }}>
               {table && (
-                <span className="px-2 py-0.5 rounded bg-stone-900 text-white font-medium">
+                <span className="px-2 py-0.5 rounded text-white font-medium" style={{ ...accentBg, borderRadius: radius }}>
                   {table.name}
                 </span>
               )}
@@ -163,34 +202,110 @@ export function CustomerMenu({ data, onCheckout }: Props) {
       {/* menu */}
       <main className="flex-1 max-w-3xl mx-auto w-full px-4 pb-32">
         {filteredCategories.length === 0 && (
-          <div className="text-center text-stone-500 py-12">
+          <div className="text-center py-12" style={{ color: mutedColor }}>
             {search ? "No dishes match your search." : "Menu is empty."}
           </div>
         )}
         {filteredCategories.map((c) => (
           <section key={c.categoryId} id={`cat-${c.categoryId}`} className="pt-6">
-            <h2 className="text-sm uppercase tracking-wider font-semibold mb-3" style={{ color: branding.secondaryColor || "#64748B" }}>
+            <h2
+              className="text-sm uppercase tracking-wider font-semibold mb-3"
+              style={{ color: branding.secondaryColor || "#64748B", fontFamily }}
+            >
               {c.categoryName}
             </h2>
-            <div className="space-y-3">
-              {c.items.map((item: any) => (
-                <ItemCard
-                  key={item.id}
-                  item={item}
-                  branding={branding}
-                  onAdd={() => {
-                    if (item.variants?.length > 0 || item.addons?.length > 0) {
-                      setItemConfig({ item, variantIndex: item.variants?.length > 0 ? 0 : undefined, addonIndexes: [], instructions: "" });
-                    } else {
-                      addItemToBasket(item);
-                    }
-                  }}
-                />
-              ))}
-            </div>
+
+            {layout === "grid" && (
+              <div className="grid grid-cols-2 gap-3">
+                {c.items.map((item: any) => (
+                  <ItemCardGrid
+                    key={item.id}
+                    item={item}
+                    branding={branding}
+                    bodyColor={bodyColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    radius={radius}
+                    fontFamily={fontFamily}
+                    currencySymbol={restaurant.currencySymbol}
+                    onAdd={() => {
+                      if (item.variants?.length > 0 || item.addons?.length > 0) {
+                        setItemConfig({ item, variantIndex: item.variants?.length > 0 ? 0 : undefined, addonIndexes: [], instructions: "" });
+                      } else {
+                        addItemToBasket(item);
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            {layout === "compact" && (
+              <div className="divide-y" style={{ borderColor }}>
+                {c.items.map((item: any) => (
+                  <ItemCardCompact
+                    key={item.id}
+                    item={item}
+                    branding={branding}
+                    bodyColor={bodyColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    fontFamily={fontFamily}
+                    currencySymbol={restaurant.currencySymbol}
+                    onAdd={() => {
+                      if (item.variants?.length > 0 || item.addons?.length > 0) {
+                        setItemConfig({ item, variantIndex: item.variants?.length > 0 ? 0 : undefined, addonIndexes: [], instructions: "" });
+                      } else {
+                        addItemToBasket(item);
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            {layout === "list" && (
+              <div className="space-y-3">
+                {c.items.map((item: any) => (
+                  <ItemCard
+                    key={item.id}
+                    item={item}
+                    branding={branding}
+                    bodyColor={bodyColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    radius={radius}
+                    fontFamily={fontFamily}
+                    currencySymbol={restaurant.currencySymbol}
+                    onAdd={() => {
+                      if (item.variants?.length > 0 || item.addons?.length > 0) {
+                        setItemConfig({ item, variantIndex: item.variants?.length > 0 ? 0 : undefined, addonIndexes: [], instructions: "" });
+                      } else {
+                        addItemToBasket(item);
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            )}
           </section>
         ))}
       </main>
+
+      {/* MENUFORGE branding footer — only a small credit, no redirect */}
+      <footer className="border-t py-4 text-center" style={{ borderColor, background: branding.bgColor || "#FFFFFF" }}>
+        <a
+          href="https://menuforge.app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-[11px] hover:opacity-70 transition"
+          style={{ color: mutedColor, fontFamily }}
+        >
+          <span className="font-semibold" style={{ color: branding.secondaryColor || "#64748B" }}>MENUFORGE</span>
+          <span>·</span>
+          <span>Build your digital menu free</span>
+        </a>
+      </footer>
 
       {/* floating basket bar */}
       {itemCount > 0 && (
@@ -313,17 +428,29 @@ export function CustomerMenu({ data, onCheckout }: Props) {
   );
 }
 
-function ItemCard({ item, branding, onAdd }: { item: any; branding: any; onAdd: () => void }) {
+function VegMark({ isVeg, shape }: { isVeg: boolean; shape?: string }) {
+  const radius = shape === "circle" ? "9999px" : shape === "square" ? "0" : "2px";
+  return (
+    <div
+      className={`inline-flex w-3 h-3 border-2 flex-shrink-0 ${isVeg ? "border-emerald-600" : "border-red-600"}`}
+      style={{ borderRadius: radius }}
+    >
+      <div className={`w-full h-full m-0.5 ${isVeg ? "bg-emerald-600" : "bg-red-600"}`} />
+    </div>
+  );
+}
+
+function ItemCard({
+  item, branding, onAdd, bodyColor, mutedColor, borderColor, radius, fontFamily, currencySymbol,
+}: any) {
   const price = item.discountedPrice != null ? item.discountedPrice : item.basePrice;
   const hasOptions = (item.variants?.length || 0) > 0 || (item.addons?.length || 0) > 0;
   return (
-    <div className="flex items-start gap-3 py-3 border-b border-stone-100 last:border-0">
-      <div className={`mt-1 w-3 h-3 border-2 flex-shrink-0 ${item.isVeg ? "border-emerald-600" : "border-red-600"}`}>
-        <div className={`w-full h-full m-0.5 ${item.isVeg ? "bg-emerald-600" : "bg-red-600"}`} />
-      </div>
+    <div className="flex items-start gap-3 py-3 border-b last:border-0" style={{ borderColor }}>
+      <div className="mt-1"><VegMark isVeg={item.isVeg} shape={branding.imageShape} /></div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-sm" style={{ color: branding.primaryColor || "#0F172A" }}>{item.name}</span>
+          <span className="font-medium text-sm" style={{ color: bodyColor, fontFamily }}>{item.name}</span>
           {item.featured && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Featured</span>}
           {item.isVegan && <Leaf className="w-3 h-3 text-emerald-600" />}
           {item.spiceLevel > 0 && (
@@ -333,25 +460,30 @@ function ItemCard({ item, branding, onAdd }: { item: any; branding: any; onAdd: 
           )}
         </div>
         {item.description && (
-          <p className="text-xs text-stone-500 mt-0.5 line-clamp-2">{item.description}</p>
+          <p className="text-xs mt-0.5 line-clamp-2" style={{ color: mutedColor }}>{item.description}</p>
         )}
         {item.allergens && (
-          <p className="text-[10px] text-stone-400 mt-0.5">Allergens: {item.allergens}</p>
+          <p className="text-[10px] mt-0.5" style={{ color: mutedColor }}>Allergens: {item.allergens}</p>
         )}
         <div className="flex items-center gap-2 mt-1.5">
-          <span className="font-semibold text-sm" style={{ color: branding.secondaryColor || "#64748B" }}>
-            ₹{price.toFixed(2)}
+          <span className="font-semibold text-sm" style={{ color: branding.secondaryColor || "#64748B", fontFamily }}>
+            {currencySymbol}{price.toFixed(2)}
           </span>
           {item.discountedPrice != null && (
-            <span className="text-xs line-through text-stone-400">₹{item.basePrice.toFixed(2)}</span>
+            <span className="text-xs line-through" style={{ color: mutedColor }}>{currencySymbol}{item.basePrice.toFixed(2)}</span>
           )}
-          {hasOptions && <span className="text-[10px] text-stone-400">customisable</span>}
+          {hasOptions && <span className="text-[10px]" style={{ color: mutedColor }}>customisable</span>}
         </div>
       </div>
       <div className="flex flex-col items-end gap-2">
-        {item.imageUrl && (
-          <img src={item.imageUrl} alt={item.name} className="w-16 h-16 object-cover rounded-md" />
-        )}
+        {item.imageUrl ? (
+          <img
+            src={item.imageUrl}
+            alt={item.name}
+            className="w-16 h-16 object-cover"
+            style={{ borderRadius: radius }}
+          />
+        ) : null}
         <Button
           size="sm"
           variant="outline"
@@ -362,6 +494,81 @@ function ItemCard({ item, branding, onAdd }: { item: any; branding: any; onAdd: 
           {item.available ? <><Plus className="w-3 h-3 mr-1" /> ADD</> : "Unavailable"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+function ItemCardGrid({
+  item, branding, onAdd, bodyColor, mutedColor, borderColor, radius, fontFamily, currencySymbol,
+}: any) {
+  const price = item.discountedPrice != null ? item.discountedPrice : item.basePrice;
+  return (
+    <div className="border rounded-lg overflow-hidden" style={{ borderColor }}>
+      {item.imageUrl ? (
+        <img
+          src={item.imageUrl}
+          alt={item.name}
+          className="w-full h-24 object-cover"
+          style={{ borderRadius: 0 }}
+        />
+      ) : (
+        <div
+          className="h-24 grid place-items-center"
+          style={{ background: (branding.secondaryColor || "#64748B") + "22" }}
+        >
+          <VegMark isVeg={item.isVeg} shape={branding.imageShape} />
+        </div>
+      )}
+      <div className="p-2.5">
+        <div className="flex items-center gap-1.5">
+          <VegMark isVeg={item.isVeg} shape={branding.imageShape} />
+          <span className="font-medium text-xs truncate" style={{ color: bodyColor, fontFamily }}>{item.name}</span>
+        </div>
+        {item.description && (
+          <p className="text-[11px] mt-1 line-clamp-2" style={{ color: mutedColor }}>{item.description}</p>
+        )}
+        <div className="flex items-center justify-between mt-2">
+          <span className="font-semibold text-sm" style={{ color: branding.secondaryColor || "#64748B", fontFamily }}>
+            {currencySymbol}{price.toFixed(2)}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            onClick={onAdd}
+            disabled={!item.available}
+          >
+            {item.available ? <><Plus className="w-3 h-3" /></> : "—"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ItemCardCompact({
+  item, branding, onAdd, bodyColor, mutedColor, borderColor, fontFamily, currencySymbol,
+}: any) {
+  const price = item.discountedPrice != null ? item.discountedPrice : item.basePrice;
+  return (
+    <div
+      className="flex items-center gap-2 py-2 cursor-pointer hover:opacity-80"
+      style={{ borderColor }}
+      onClick={onAdd}
+    >
+      <VegMark isVeg={item.isVeg} shape={branding.imageShape} />
+      <div className="flex-1 min-w-0">
+        <span className="text-sm font-medium" style={{ color: bodyColor, fontFamily }}>{item.name}</span>
+        {item.spiceLevel > 0 && (
+          <span className="ml-1 inline-flex items-center text-orange-600">
+            {Array.from({ length: item.spiceLevel }).map((_, i) => <Flame key={i} className="w-2.5 h-2.5" />)}
+          </span>
+        )}
+      </div>
+      <span className="text-xs" style={{ color: mutedColor, fontFamily }}>
+        {currencySymbol}{price.toFixed(2)}
+      </span>
+      <Plus className="w-3.5 h-3.5" style={{ color: branding.secondaryColor || "#64748B" }} />
     </div>
   );
 }
