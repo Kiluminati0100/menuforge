@@ -15,9 +15,14 @@ import { Button } from "@/components/ui/button";
  *   3. A minimum render-time check — the form can only be submitted >= 2s
  *      after mount, which kills "submit-on-load" bots.
  *
- * The challenge token is exported via the `passed` prop and verified
- * server-side by checking that the answer is correct (sent in the body).
+ * The proof object is passed up via `onVerifiedChange` whenever the
+ * verification state changes — no getter function needed.
  */
+
+export interface AntiSpamProof {
+  answer: number;
+  token: string;
+}
 
 function makeChallenge() {
   const a = 1 + Math.floor(Math.random() * 8);   // 1..8
@@ -29,40 +34,44 @@ function makeChallenge() {
 }
 
 interface AntiSpamProps {
-  /** Called whenever the verification state changes. */
-  onVerifiedChange: (verified: boolean) => void;
-  /** Set by the parent form so it can include the proof in the submission. */
-  registerProofGetter?: (fn: () => { answer: number; token: string } | null) => void;
+  /** Called whenever the verification state changes.
+   *  When verified=true, proof is the proof object to send to the server.
+   *  When verified=false, proof is null. */
+  onVerifiedChange: (verified: boolean, proof: AntiSpamProof | null) => void;
 }
 
-export function AntiSpamChallenge({ onVerifiedChange, registerProofGetter }: AntiSpamProps) {
+export function AntiSpamChallenge({ onVerifiedChange }: AntiSpamProps) {
   const [challenge, setChallenge] = useState(makeChallenge);
   const [userAnswer, setUserAnswer] = useState("");
-  const [honeypot, setHoneypot] = useState(""); // must stay empty
+  const [honeypot, setHoneypot] = useState("");
   const [mountedAt] = useState(() => Date.now());
+  const [tick, setTick] = useState(0); // forces re-check after 2s
+
+  // Re-check verification after 2 seconds (for the mountedAt check)
+  useEffect(() => {
+    const timer = setTimeout(() => setTick((t) => t + 1), 2100);
+    return () => clearTimeout(timer);
+  }, []);
 
   const verified = useMemo(() => {
+    void tick; // recompute when tick changes
     if (honeypot.trim() !== "") return false; // bot filled the hidden field
     if (Date.now() - mountedAt < 2000) return false; // submitted too fast
     const n = parseInt(userAnswer, 10);
     return Number.isFinite(n) && n === challenge.answer;
-  }, [userAnswer, challenge, honeypot, mountedAt]);
+  }, [userAnswer, challenge, honeypot, mountedAt, tick]);
+
+  const proof: AntiSpamProof | null = useMemo(() => {
+    if (!verified) return null;
+    return {
+      answer: challenge.answer,
+      token: `mf_${challenge.a}${challenge.op === "+" ? "p" : "m"}${challenge.b}_${challenge.answer}`,
+    };
+  }, [verified, challenge]);
 
   useEffect(() => {
-    onVerifiedChange(verified);
-  }, [verified, onVerifiedChange]);
-
-  useEffect(() => {
-    if (registerProofGetter) {
-      registerProofGetter(() => {
-        if (!verified) return null;
-        return {
-          answer: challenge.answer,
-          token: `mf_${challenge.a}${challenge.op === "+" ? "p" : "m"}${challenge.b}_${challenge.answer}`,
-        };
-      });
-    }
-  }, [verified, challenge, registerProofGetter]);
+    onVerifiedChange(verified, proof);
+  }, [verified, proof, onVerifiedChange]);
 
   return (
     <div className="space-y-2 rounded-md border border-stone-200 bg-stone-50 p-3">
@@ -107,7 +116,7 @@ export function AntiSpamChallenge({ onVerifiedChange, registerProofGetter }: Ant
         tabIndex={-1}
         autoComplete="off"
         value={honeypot}
-        onChange={setHoneypot}
+        onChange={(e) => setHoneypot(e.target.value)}
         aria-hidden
         style={{
           position: "absolute",

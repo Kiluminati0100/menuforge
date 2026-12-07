@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UtensilsCrossed, Loader2, Mail, ArrowRight, ArrowLeft, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useSideConfirmation } from "./side-confirmation";
-import { AntiSpamChallenge } from "./anti-spam";
+import { AntiSpamChallenge, type AntiSpamProof } from "./anti-spam";
 
 type Stage = "form" | "otp";
 
@@ -25,7 +25,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [antiSpamVerified, setAntiSpamVerified] = useState(false);
-  const [getAntiSpamProof, setGetAntiSpamProof] = useState<(() => { answer: number; token: string } | null) | null>(null);
+  const [antiSpamProof, setAntiSpamProof] = useState<AntiSpamProof | null>(null);
 
   const startResendCooldown = () => {
     setResendCooldown(30);
@@ -36,13 +36,8 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
 
   const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!antiSpamVerified) {
-      toast.error("Please complete the “Not a robot” challenge");
-      return;
-    }
-    const proof = getAntiSpamProof?.() ?? null;
-    if (!proof) {
-      toast.error("Verification expired — please re-complete the challenge");
+    if (!antiSpamVerified || !antiSpamProof) {
+      toast.error("Please complete the “Not a robot” challenge first");
       return;
     }
     setLoading(true);
@@ -51,7 +46,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
       const basePayload = mode === "register"
         ? { name: form.name, email: form.email, password: form.password }
         : { email: form.email, password: form.password };
-      const payload = { ...basePayload, antiSpam: proof };
+      const payload = { ...basePayload, antiSpam: antiSpamProof };
       const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), credentials: "include" });
       const data = await res.json();
       if (!res.ok) {
@@ -197,13 +192,20 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
                 <Input id="password" type="password" required minLength={6} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="At least 6 characters" />
               </div>
               <AntiSpamChallenge
-                onVerifiedChange={setAntiSpamVerified}
-                registerProofGetter={setGetAntiSpamProof}
+                onVerifiedChange={(verified, proof) => {
+                  setAntiSpamVerified(verified);
+                  setAntiSpamProof(proof);
+                }}
               />
               <Button type="submit" className="w-full" disabled={loading || !antiSpamVerified}>
                 {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 {mode === "register" ? "Create account" : "Sign in"}
               </Button>
+              {!antiSpamVerified && (
+                <p className="text-xs text-center text-stone-500">
+                  Solve the math challenge above to enable the button.
+                </p>
+              )}
               <div className="text-sm text-center text-stone-500">
                 {mode === "register" ? (
                   <>Already have an account?{" "}<button type="button" className="text-stone-900 underline" onClick={() => navigate("/login")}>Sign in</button></>
