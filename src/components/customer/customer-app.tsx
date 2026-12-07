@@ -68,7 +68,7 @@ export function CustomerApp({
         <div>
           <h1 className="text-xl font-bold text-stone-900">Restaurant not found</h1>
           <p className="text-sm text-stone-600 mt-2">{error}</p>
-          <a href="#/" className="inline-block mt-4 text-sm underline">Back to MENUFORGE</a>
+          <a href="https://menuforge.app" target="_blank" rel="noopener noreferrer" className="inline-block mt-4 text-sm underline">Visit MENUFORGE</a>
         </div>
       </div>
     );

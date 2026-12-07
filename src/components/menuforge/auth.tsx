@@ -108,9 +108,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
       <div className="min-h-screen grid md:grid-cols-2 bg-stone-50">
         <div className="hidden md:flex flex-col justify-between p-10 bg-stone-900 text-white">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-md bg-amber-500 grid place-items-center">
-              <UtensilsCrossed className="w-4 h-4 text-stone-900" />
-            </div>
+            <img src="/logo.svg" alt="MENUFORGE" className="w-8 h-8" />
             <span className="font-semibold tracking-tight">MENUFORGE</span>
           </div>
           <div>
@@ -168,9 +166,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
     <div className="min-h-screen grid md:grid-cols-2 bg-stone-50">
       <div className="hidden md:flex flex-col justify-between p-10 bg-stone-900 text-white">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-md bg-amber-500 grid place-items-center">
-            <UtensilsCrossed className="w-4 h-4 text-stone-900" />
-          </div>
+          <img src="/logo.svg" alt="MENUFORGE" className="w-8 h-8" />
           <span className="font-semibold tracking-tight">MENUFORGE</span>
         </div>
         <div>

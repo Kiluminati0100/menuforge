@@ -37,9 +37,7 @@ export function LandingPage() {
       <header className="border-b border-stone-200 bg-white">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-md bg-stone-900 text-white grid place-items-center">
-              <UtensilsCrossed className="w-4 h-4" />
-            </div>
+            <img src="/logo.svg" alt="MENUFORGE" className="w-8 h-8" />
             <span className="font-semibold tracking-tight text-stone-900">MENUFORGE</span>
           </div>
           <div className="flex items-center gap-2">

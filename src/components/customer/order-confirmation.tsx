@@ -1,11 +1,9 @@
 "use client";
 
-import { useNavigate } from "@/lib/client/router";
 import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
 
 export function OrderConfirmation({ result, restaurant, onBackToMenu }: { result: any; restaurant: any; onBackToMenu: () => void }) {
-  const navigate = useNavigate();
   return (
     <div className="min-h-screen bg-stone-50 grid place-items-center px-4">
       <div className="max-w-md w-full bg-white rounded-lg border border-stone-200 p-6 text-center">
@@ -17,8 +15,18 @@ export function OrderConfirmation({ result, restaurant, onBackToMenu }: { result
         <p className="text-xs text-stone-500 mt-2">{result.channel === "WEB" ? "Your order has been received by the kitchen. Sit tight!" : "If you sent the WhatsApp message, the restaurant will confirm shortly."}</p>
         <div className="mt-6 space-y-2">
           <Button className="w-full" onClick={onBackToMenu}>Back to menu</Button>
-          <Button variant="ghost" className="w-full" onClick={() => navigate("/")}>Exit</Button>
         </div>
+        <p className="text-[11px] text-stone-400 mt-4">
+          Powered by{" "}
+          <a
+            href="https://menuforge.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-stone-600 hover:text-stone-900"
+          >
+            MENUFORGE
+          </a>
+        </p>
       </div>
     </div>
   );

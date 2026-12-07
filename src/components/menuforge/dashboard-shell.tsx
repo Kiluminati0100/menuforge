@@ -201,9 +201,7 @@ export function DashboardShell() {
     <div className="min-h-screen flex bg-stone-50">
       <aside className="w-64 bg-white border-r border-stone-200 flex flex-col flex-shrink-0">
         <div className="h-16 px-4 flex items-center gap-2 border-b border-stone-200">
-          <div className="w-7 h-7 rounded-md bg-stone-900 text-white grid place-items-center">
-            <UtensilsCrossed className="w-3.5 h-3.5" />
-          </div>
+          <img src="/logo.svg" alt="MENUFORGE" className="w-7 h-7" />
           <span className="font-semibold tracking-tight text-sm">MENUFORGE</span>
         </div>
         <div className="p-3 border-b border-stone-200">

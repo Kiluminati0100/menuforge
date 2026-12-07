@@ -117,9 +117,23 @@ export function CustomerMenu({ data, onCheckout }: Props) {
         style={{ background: `${branding.bgColor || "#FFFFFF"}F5`, borderColor, fontFamily }}
       >
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
-          <button onClick={() => navigate("/")} className="p-1.5 -ml-1.5" aria-label="Back">
-            <ArrowLeft className="w-4 h-4" style={primaryStyle} />
-          </button>
+          {/* Restaurant name shown in the top bar so customers always know
+              whose menu they're on — no back arrow because the menu IS the page. */}
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {restaurant.logoUrl ? (
+              <img src={restaurant.logoUrl} alt="" className="w-7 h-7 object-cover" style={{ borderRadius: radius }} />
+            ) : (
+              <div
+                className="w-7 h-7 grid place-items-center text-white text-xs font-bold"
+                style={{ ...accentBg, borderRadius: radius, fontFamily }}
+              >
+                {restaurant.name?.charAt(0)}
+              </div>
+            )}
+            <span className="text-sm font-semibold hidden sm:inline" style={{ color: bodyColor, fontFamily }}>
+              {restaurant.name}
+            </span>
+          </div>
           <div className="flex-1 relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: mutedColor }} />
             <Input
